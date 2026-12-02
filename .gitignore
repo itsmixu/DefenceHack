@@ -44,3 +44,6 @@ dist-ssr/
 .DS_Store
 Thumbs.db
 .claude/worktrees/
+
+# Cloudflare wrangler local state
+.wrangler/

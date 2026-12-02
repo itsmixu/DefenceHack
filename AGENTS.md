@@ -456,6 +456,18 @@ npm install
 npm run dev                            # http://localhost:5173
 ```
 
+### Hosted demo (Cloudflare)
+
+The public site is a **frontend-only demo build** (`npm run build:demo`, which
+sets `VITE_FORCE_DEMO=1`), served as static assets by a free Cloudflare Worker
+(`wrangler.jsonc`). No backend is deployed. `frontend/src/demo/` intercepts
+`/api/...`: layers and analyses come from snapshots in
+`frontend/public/demo/areas/<id>/` (captured from a real backend by
+`scripts/capture-demo-snapshot.py`), and plans, operations and `fs` go to
+localStorage. Data only exists for the preset areas in the manifest. When you
+add a layer or endpoint, add it to the capture script and the demo
+interceptor as well.
+
 ---
 
 ## 9. Rules for AI agents working on this repo
