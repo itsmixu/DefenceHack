@@ -32,9 +32,21 @@ See [`RUNNING.md`](./RUNNING.md) for the API-key list and common issues.
 
 ## Deployment
 
-Hosted on [Fly.io](https://fly.io) at [l1nx.mikohur.me](https://l1nx.mikohur.me).
-The FastAPI backend serves the built SPA on the same origin, with a
-persistent volume for the layer cache and saved plans.
+[l1nx.mikohur.me](https://l1nx.mikohur.me) runs a **static demo build** on
+Cloudflare (assets-only Worker, free plan). No backend is deployed. The
+frontend answers `/api/...` from snapshots captured from the real backend for
+three preset zones (Joensuu, Nauvo, Kilpisjärvi). Plans, operations and files
+are saved to the browser's localStorage.
+
+- Push to `main` → Cloudflare Workers Builds (Git integration on the `l1nx`
+  Worker) runs `cd frontend && npm ci && npm run build:demo`, then
+  `npx wrangler deploy`. No GitHub secrets needed.
+- Manual deploy: `cd frontend && npm run build:demo && cd .. && npx wrangler deploy`.
+- Refresh the snapshots, with the backend and its API keys running:
+  `BACKEND=http://localhost:8000 ./scripts/capture-demo-snapshot.py`.
+- Try the demo locally with `npm run dev` and open `/?demo`.
+
+The full stack still runs locally (see above) or from the `Dockerfile`.
 
 ## Data sources
 
@@ -88,4 +100,4 @@ Military planning is slow by design — analysts currently spend two to four wee
 | Frontend | TypeScript, React 18, Vite, Leaflet / react-leaflet, Zustand, TanStack Query |
 | Data | MML WFS, FMI WFS/API, Statistics Finland WFS, Digiroad WFS, OpenCelliD, N2YO, OSM Overpass, Celestrak TLE |
 | Collab | Server-Sent Events (SSE) with in-process session registry |
-| Hosting | Fly.io (single VM, ARN region) + persistent volume for cache & plans |
+| Hosting | Cloudflare Workers static assets — demo build with captured snapshots |

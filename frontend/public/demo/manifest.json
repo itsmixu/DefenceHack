@@ -1,7 +1,55 @@
 {
-  "bbox": [29.69, 62.57, 29.82, 62.63],
-  "center": [62.60, 29.76],
-  "zoom": 13,
-  "captured_at": "2026-05-17T01:02:08Z",
-  "area_label": "Joensuu, Finland"
+  "captured_at": "2026-12-02T23:25:34Z",
+  "tile_layers": [
+    "maastokartta",
+    "taustakartta"
+  ],
+  "tile_max_zoom": 13,
+  "areas": [
+    {
+      "id": "joensuu",
+      "label": "Joensuu — North Karelia",
+      "bbox": [
+        29.69,
+        62.57,
+        29.82,
+        62.63
+      ],
+      "center": [
+        62.6,
+        29.755
+      ],
+      "zoom": 13
+    },
+    {
+      "id": "nauvo",
+      "label": "Nauvo — Archipelago Sea",
+      "bbox": [
+        21.85,
+        60.17,
+        21.98,
+        60.23
+      ],
+      "center": [
+        60.2,
+        21.915
+      ],
+      "zoom": 13
+    },
+    {
+      "id": "kilpisjarvi",
+      "label": "Kilpisjärvi — Käsivarsi, Lapland",
+      "bbox": [
+        20.7,
+        69.02,
+        20.9,
+        69.07
+      ],
+      "center": [
+        69.045,
+        20.8
+      ],
+      "zoom": 12
+    }
+  ]
 }

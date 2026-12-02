@@ -1,3 +1,5 @@
+import { demoAssetPath, isDemoMode } from '../demo/demoMode';
+
 export interface Basemap {
   id: string;
   label: string;
@@ -15,13 +17,19 @@ export interface Basemap {
   lagHours?: number;
   /** Latest ISO date this basemap covers. Omit if it extends to "now - lagHours". */
   maxDate?: string;
+  /** Highest zoom with real tiles; Leaflet upscales beyond it. */
+  maxNativeZoom?: number;
 }
 
 // MML tiles are proxied through our backend (`/api/tiles/mml/...`) so the
-// MML API key stays server-side. Configure MML_API_KEY in backend/.env.
-const mmlUrl = (layer: string) => `/api/tiles/mml/${layer}/{z}/{y}/{x}.png`;
+// MML API key stays server-side. The demo build serves pre-captured tiles.
+const DEMO = isDemoMode();
+const DEMO_TILE_MAX_ZOOM = 13; // must match TILE_ZOOMS in scripts/capture-demo-snapshot.py
+const mmlUrl = (layer: string) =>
+  DEMO ? demoAssetPath(`demo/tiles/${layer}/{z}/{y}/{x}.png`) : `/api/tiles/mml/${layer}/{z}/{y}/{x}.png`;
+const mmlNativeZoom = DEMO ? DEMO_TILE_MAX_ZOOM : undefined;
 
-export const basemaps: Basemap[] = [
+const allBasemaps: Basemap[] = [
   {
     id: 'osm',
     label: 'OpenStreetMap',
@@ -35,6 +43,7 @@ export const basemaps: Basemap[] = [
     url: mmlUrl('maastokartta'),
     attribution: '&copy; Maanmittauslaitos',
     maxZoom: 18,
+    maxNativeZoom: mmlNativeZoom,
   },
   {
     id: 'mml-shade',
@@ -42,6 +51,7 @@ export const basemaps: Basemap[] = [
     url: mmlUrl('taustakartta'),
     attribution: '&copy; Maanmittauslaitos',
     maxZoom: 18,
+    maxNativeZoom: mmlNativeZoom,
   },
   {
     id: 'fmi-precipitation',
@@ -84,3 +94,8 @@ export const basemaps: Basemap[] = [
     lagHours: 24,
   },
 ];
+
+// FMI radar is a live backend proxy — nothing to serve in the demo build.
+export const basemaps: Basemap[] = DEMO
+  ? allBasemaps.filter((b) => !b.url.startsWith('/api/'))
+  : allBasemaps;

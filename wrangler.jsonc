@@ -1,0 +1,11 @@
+// Static-only Worker: serves the demo build of the frontend. No server code
+// runs, so it stays on Cloudflare's free plan.
+{
+  "name": "l1nx",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./frontend/dist",
+    "not_found_handling": "single-page-application"
+  },
+  "routes": [{ "pattern": "l1nx.mikohur.me", "custom_domain": true }]
+}
