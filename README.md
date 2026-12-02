@@ -38,9 +38,9 @@ frontend answers `/api/...` from snapshots captured from the real backend for
 three preset zones (Joensuu, Nauvo, Kilpisjärvi). Plans, operations and files
 are saved to the browser's localStorage.
 
-- Push to `main` → `.github/workflows/cloudflare-deploy.yml` runs
-  `npm run build:demo` and `wrangler deploy` (needs `CLOUDFLARE_API_TOKEN`
-  and `CLOUDFLARE_ACCOUNT_ID` repo secrets).
+- Push to `main` → Cloudflare Workers Builds (Git integration on the `l1nx`
+  Worker) runs `cd frontend && npm ci && npm run build:demo`, then
+  `npx wrangler deploy`. No GitHub secrets needed.
 - Manual deploy: `cd frontend && npm run build:demo && cd .. && npx wrangler deploy`.
 - Refresh the snapshots, with the backend and its API keys running:
   `BACKEND=http://localhost:8000 ./scripts/capture-demo-snapshot.py`.
