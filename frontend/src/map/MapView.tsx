@@ -186,20 +186,13 @@ export default function MapView() {
     });
   };
 
-  // In demo mode the map opens at the captured AO and panning is clamped
-  // tight around it so the user can't wander into bbox cells with no data.
-  const demoManifest = isDemoMode() ? getDemoManifest() : null;
-  const initialCenter: [number, number] = demoManifest?.center ?? [64, 25];
-  const initialZoom = demoManifest?.zoom ?? 5;
-  const maxBounds: [[number, number], [number, number]] = demoManifest
-    ? [
-        [demoManifest.bbox[1] - 0.3, demoManifest.bbox[0] - 0.6],
-        [demoManifest.bbox[3] + 0.3, demoManifest.bbox[2] + 0.6],
-      ]
-    : [
-        [58.5, 17.0],
-        [71.5, 34.0],
-      ];
+  const demoArea = isDemoMode() ? getDemoManifest()?.areas[0] : undefined;
+  const initialCenter: [number, number] = demoArea?.center ?? [64, 25];
+  const initialZoom = demoArea?.zoom ?? 5;
+  const maxBounds: [[number, number], [number, number]] = [
+    [58.5, 17.0],
+    [71.5, 34.0],
+  ];
 
   return (
     <div className="relative h-full w-full">
@@ -208,8 +201,6 @@ export default function MapView() {
         zoom={initialZoom}
         minZoom={4}
         zoomControl={false}
-        // Hard-clamp panning. In normal mode this is all of Finland; in demo
-        // mode it's a small ring around the captured AO so all data is in view.
         maxBounds={maxBounds}
         maxBoundsViscosity={1.0}
         worldCopyJump={false}
@@ -238,6 +229,7 @@ export default function MapView() {
               url={url}
               attribution={b.attribution}
               maxZoom={b.maxZoom}
+              maxNativeZoom={b.maxNativeZoom}
               opacity={basemapOpacity[b.id] ?? 1}
               eventHandlers={{
                 loading: () => setBasemapLayerLoading(b.id, true),

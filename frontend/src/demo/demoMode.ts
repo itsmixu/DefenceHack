@@ -1,45 +1,52 @@
 /**
  * Demo mode — frontend-only, no backend required.
  *
- * Activated by visiting the site with `?demo=1` (or `?demo`).
- * Once active, every `/api/...` request is intercepted and answered from
- * the static snapshot files in `public/demo/` (captured by
- * `scripts/capture-demo-snapshot.sh`). The mode persists for the rest of
- * the tab's lifetime even if the URL is rewritten by Leaflet etc.
+ * Active when the build sets VITE_FORCE_DEMO=1 (the Cloudflare deploy) or the
+ * URL carries `?demo`. Every same-origin `/api/...` fetch is answered from
+ * static snapshots in `public/demo/` (captured by
+ * `scripts/capture-demo-snapshot.py`) for a few preset areas; requests for a
+ * bbox outside every area get an honest `unavailable` response.
  *
- * Side-effects:
- *   - File-manager save / rename / delete are no-ops in demo mode
- *   - Collab sessions are stubbed (this browser is always Alpha, leader)
- *   - The map opens centred on the captured AO (Joensuu by default)
+ * Plans / operations / file manager persist to localStorage (demoStore.ts).
+ * Collab is stubbed: this browser is always Alpha, the leader.
  */
+import type { Feature } from 'geojson';
+import { useZonesStore } from '../store';
+import { handleDemoStore } from './demoStore';
 
-let cachedActive: boolean | null = null;
+type Bbox4 = [number, number, number, number];
 
-export interface DemoManifest {
-  bbox: [number, number, number, number];
+export interface DemoArea {
+  id: string;
+  label: string;
+  bbox: Bbox4;
   center: [number, number];
   zoom: number;
-  captured_at: string;
-  area_label: string;
 }
 
+export interface DemoManifest {
+  captured_at: string;
+  tile_layers: string[];
+  tile_max_zoom: number;
+  areas: DemoArea[];
+}
+
+let cachedActive: boolean | null = null;
 let manifest: DemoManifest | null = null;
 
-function demoAssetPath(path: string): string {
+export function demoAssetPath(path: string): string {
   const base = import.meta.env.BASE_URL;
   const normalizedPath = path.replace(/^\//, '');
   return base.endsWith('/') ? `${base}${normalizedPath}` : `${base}/${normalizedPath}`;
 }
 
-/** True when the page is in demo mode (URL flag `?demo=1`, `?demo`, or forced by build env). */
 export function isDemoMode(): boolean {
   if (cachedActive !== null) return cachedActive;
-  if (typeof window === 'undefined') { cachedActive = false; return false; }
+  const forced = import.meta.env.VITE_FORCE_DEMO === '1';
   try {
-    const params = new URLSearchParams(window.location.search);
-    cachedActive = params.has('demo') || import.meta.env.VITE_FORCE_DEMO === '1';
+    cachedActive = forced || new URLSearchParams(window.location.search).has('demo');
   } catch {
-    cachedActive = import.meta.env.VITE_FORCE_DEMO === '1';
+    cachedActive = forced;
   }
   return cachedActive;
 }
@@ -48,85 +55,150 @@ export function getDemoManifest(): DemoManifest | null {
   return manifest;
 }
 
-/**
- * Replace window.fetch so /api/... URLs are answered from public/demo/.
- * Idempotent. Must run before any React render.
- */
+/** Replace window.fetch so /api/... URLs are answered locally. Must run before React renders. */
 export async function installDemoFetch(): Promise<void> {
-  if (!isDemoMode()) return;
-  if (typeof window === 'undefined') return;
-
-  // Preload the manifest so the banner / map can read it synchronously.
-  try {
-    const r = await fetch(demoAssetPath('demo/manifest.json'));
-    if (r.ok) manifest = (await r.json()) as DemoManifest;
-  } catch {
-    /* leave manifest null — banner falls back to generic copy */
-  }
+  if (!isDemoMode() || typeof window === 'undefined') return;
 
   const originalFetch = window.fetch.bind(window);
+  try {
+    const r = await originalFetch(demoAssetPath('demo/manifest.json'));
+    if (r.ok) manifest = (await r.json()) as DemoManifest;
+  } catch {
+    /* no manifest → every data request reports unavailable */
+  }
+  seedZones();
 
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input
-              : input instanceof URL ? input.toString()
-              : input.url;
-    const path = extractApiPath(url);
-    if (path == null) return originalFetch(input as RequestInfo, init);
-    return handleDemo(path, init, originalFetch);
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const u = new URL(url, window.location.origin);
+    if (u.origin !== window.location.origin || !u.pathname.startsWith('/api/')) {
+      return originalFetch(input as RequestInfo, init);
+    }
+    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    return handleDemo(u.pathname, u.searchParams, method, init, originalFetch);
   }) as typeof window.fetch;
 }
 
-function extractApiPath(url: string): string | null {
-  let pathname: string;
-  try {
-    const u = new URL(url, window.location.origin);
-    if (u.origin !== window.location.origin) return null;
-    pathname = u.pathname;
-  } catch {
-    if (!url.startsWith('/')) return null;
-    const q = url.indexOf('?');
-    pathname = q >= 0 ? url.slice(0, q) : url;
+function seedZones() {
+  if (!manifest) return;
+  const { zones, add } = useZonesStore.getState();
+  for (const a of manifest.areas) {
+    if (zones.some((z) => z.name === a.label)) continue;
+    add({ name: a.label, bbox: a.bbox, center: a.center, zoom: a.zoom });
   }
-  return pathname.startsWith('/api/') ? pathname : null;
 }
 
 const HEADERS_JSON = { 'Content-Type': 'application/json' };
 
+function json(body: unknown, status = 200): Response {
+  if (status === 204) return new Response(null, { status });
+  return new Response(JSON.stringify(body), { status, headers: HEADERS_JSON });
+}
+
+function unavailable(reason: string): Response {
+  return json({ type: 'FeatureCollection', features: [], meta: { status: 'unavailable', reason } });
+}
+
+const NO_AREA =
+  'Demo build: no snapshot for this area. Pick one of the preset zones (Joensuu, Nauvo, Kilpisjärvi).';
+
+function overlap(a: Bbox4, b: Bbox4): number {
+  const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+  const h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+function areasFor(q: URLSearchParams): DemoArea[] {
+  const parts = (q.get('bbox') ?? '').split(',').map(Number);
+  if (!manifest || parts.length !== 4 || parts.some(Number.isNaN)) return [];
+  const bbox = parts as Bbox4;
+  return manifest.areas
+    .map((a) => ({ a, o: overlap(a.bbox, bbox) }))
+    .filter((x) => x.o > 0)
+    .sort((x, y) => y.o - x.o)
+    .map((x) => x.a);
+}
+
+async function readJson(originalFetch: typeof fetch, path: string): Promise<Record<string, unknown> | null> {
+  try {
+    const r = await originalFetch(demoAssetPath(path));
+    if (!r.ok || !(r.headers.get('content-type') ?? '').includes('json')) return null;
+    return (await r.json()) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/** Features from every preset area the bbox touches, merged into one collection. */
+async function layerResponse(originalFetch: typeof fetch, layer: string, q: URLSearchParams): Promise<Response> {
+  const areas = areasFor(q);
+  if (areas.length === 0) return unavailable(NO_AREA);
+  const parts = (await Promise.all(areas.map((a) => readJson(originalFetch, `demo/areas/${a.id}/layers/${layer}.json`))))
+    .filter((p): p is Record<string, unknown> => p !== null);
+  if (parts.length === 0) return unavailable(`Demo build: layer "${layer}" was not captured`);
+  if (parts.length === 1) return json(parts[0]);
+  const features = parts.flatMap((p) => (p.features as Feature[] | undefined) ?? []);
+  return json({ ...parts[0], features });
+}
+
+async function analysisResponse(originalFetch: typeof fetch, name: string, q: URLSearchParams): Promise<Response> {
+  const [area] = areasFor(q);
+  if (!area) return json({ detail: NO_AREA }, 503);
+  const data = await readJson(originalFetch, `demo/areas/${area.id}/analyze/${name}.json`);
+  return data ? json(data) : json({ detail: `Demo build: ${name} was not captured` }, 503);
+}
+
+async function timelineSnapshot(originalFetch: typeof fetch, q: URLSearchParams): Promise<Response> {
+  const sources = (q.get('sources') ?? 'fmi').split(',').filter(Boolean);
+  const layers: Record<string, unknown> = {};
+  const status: Record<string, string> = {};
+  for (const s of sources) {
+    const r = await layerResponse(originalFetch, s, q);
+    const data = (await r.json()) as { meta?: { status?: string } };
+    layers[s] = data;
+    status[s] = data.meta?.status ?? 'ok';
+  }
+  const bbox = (q.get('bbox') ?? '').split(',').map(Number);
+  return json({
+    t: q.get('t') ?? new Date().toISOString(),
+    bbox,
+    layers,
+    source_status: status,
+    meta: { fetch_ms: 0, sources_requested: sources, sources_fetched: sources, sources_skipped: [] },
+  });
+}
+
 async function handleDemo(
   path: string,
+  q: URLSearchParams,
+  method: string,
   init: RequestInit | undefined,
   originalFetch: typeof fetch,
 ): Promise<Response> {
-  const method = (init?.method ?? 'GET').toUpperCase();
-
-  // ── Health ────────────────────────────────────────────────────────────
   if (path === '/api/health') return json({ status: 'ok', mode: 'demo' });
+  if (path === '/api/sources') return originalFetch(demoAssetPath('demo/sources.json'));
+  if (path === '/api/timeline/capabilities') return originalFetch(demoAssetPath('demo/timeline-capabilities.json'));
+  if (path === '/api/timeline/snapshot') return timelineSnapshot(originalFetch, q);
 
-  // ── Sources / capabilities — static snapshots ─────────────────────────
-  if (path === '/api/sources')                 return staticFile(originalFetch, demoAssetPath('demo/sources.json'));
-  if (path === '/api/timeline/capabilities')   return staticFile(originalFetch, demoAssetPath('demo/timeline-capabilities.json'));
+  const layerMatch = path.match(/^\/api\/layers\/([\w-]+)$/);
+  if (layerMatch) return layerResponse(originalFetch, layerMatch[1], q);
+  if (path === '/api/analyze/mcoo') return layerResponse(originalFetch, 'mcoo', q);
+  const analyzeMatch = path.match(/^\/api\/analyze\/(terrain-effects|drone-conditions|astronomical)$/);
+  if (analyzeMatch) return analysisResponse(originalFetch, analyzeMatch[1], q);
 
-  // ── Layer fetches: /api/layers/{layer} or /api/analyze/mcoo ───────────
-  const layerMatch = path.match(/^\/api\/layers\/([\w_-]+)$/);
-  if (layerMatch) return staticFile(originalFetch, demoAssetPath(`demo/layers/${layerMatch[1]}.json`));
-  if (path === '/api/analyze/mcoo')            return staticFile(originalFetch, demoAssetPath('demo/layers/mcoo.json'));
-
-  // ── Briefing analyses ─────────────────────────────────────────────────
-  if (path === '/api/analyze/terrain-effects')  return staticFile(originalFetch, demoAssetPath('demo/analyze/terrain-effects.json'));
-  if (path === '/api/analyze/drone-conditions') return staticFile(originalFetch, demoAssetPath('demo/analyze/drone-conditions.json'));
-  if (path === '/api/analyze/astronomical')     return staticFile(originalFetch, demoAssetPath('demo/analyze/astronomical.json'));
-
-  // ── Filesystem — stubbed; demo doesn't persist files ──────────────────
-  if (path === '/api/fs/tree')   return json({ folders: [], files: [] });
-  if (path === '/api/fs/recent') return json([]);
-  if (path === '/api/fs/search') return json([]);
-  if (path.startsWith('/api/fs/')) {
-    if (method === 'GET')    return json({});
-    if (method === 'DELETE') return new Response(null, { status: 204 });
-    return json({}, 201);
+  if (/^\/api\/(plans|operations|fs)(\/|$)/.test(path)) {
+    let body: Record<string, unknown> = {};
+    if (typeof init?.body === 'string') {
+      try {
+        body = JSON.parse(init.body) as Record<string, unknown>;
+      } catch {
+        /* non-JSON body — treat as empty */
+      }
+    }
+    const res = handleDemoStore(path, method, q, body);
+    if (res) return json(res.body ?? null, res.status);
   }
 
-  // ── Collab — stub so the controller never hits a real socket ──────────
   if (path === '/api/collab/files/__global__/join') {
     const snapshot = {
       file_id: '__global__',
@@ -139,31 +211,12 @@ async function handleDemo(
   if (path.startsWith('/api/collab/files/') && path.endsWith('/heartbeat')) {
     return json({ file_id: '__global__', leader_session_id: 'demo-alpha', follower_count: 0, sessions: [] });
   }
-  if (path.startsWith('/api/collab/files/') && path.endsWith('/leave')) {
-    return new Response(null, { status: 204 });
-  }
-  if (path.startsWith('/api/collab/files/') && path.endsWith('/broadcast')) {
-    return json({ delivered_to: 1 });
-  }
+  if (path.startsWith('/api/collab/files/') && path.endsWith('/leave')) return json(null, 204);
+  if (path.startsWith('/api/collab/files/') && path.endsWith('/broadcast')) return json({ delivered_to: 1 });
   if (path.startsWith('/api/collab/files/') && path.endsWith('/stream')) {
-    // Return an empty SSE stream — the EventSource will retry forever
-    // but no events will ever come, which is fine for demo.
     return new Response('', { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
   }
   if (path.startsWith('/api/collab/')) return json({});
 
-  // ── Unknown — degrade gracefully with a 404 response ──────────────────
-  return new Response(JSON.stringify({ error: 'demo: not snapshotted', path }), {
-    status: 404, headers: HEADERS_JSON,
-  });
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: HEADERS_JSON });
-}
-
-async function staticFile(originalFetch: typeof fetch, path: string): Promise<Response> {
-  // Use the real (un-intercepted) fetch so the static asset is served
-  // directly by Vite / the static host.
-  return originalFetch(path);
+  return json({ error: 'demo: not snapshotted', path }, 404);
 }

@@ -13,10 +13,6 @@ import './index.css';
 delete (L.Icon.Default.prototype as unknown as { _getIconUrl?: unknown })._getIconUrl;
 L.Icon.Default.mergeOptions({ iconRetinaUrl, iconUrl, shadowUrl });
 
-// Demo mode (?demo=1) — swap window.fetch for the snapshot interceptor
-// before React mounts so every initial query goes through it.
-void installDemoFetch();
-
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -27,10 +23,13 @@ const queryClient = new QueryClient({
   },
 });
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <App />
-    </QueryClientProvider>
-  </React.StrictMode>,
-);
+// Demo mode must swap window.fetch before the first query fires.
+void installDemoFetch().finally(() => {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <App />
+      </QueryClientProvider>
+    </React.StrictMode>,
+  );
+});
