@@ -5,7 +5,8 @@ import L from 'leaflet';
 import iconRetinaUrl from 'leaflet/dist/images/marker-icon-2x.png';
 import iconUrl from 'leaflet/dist/images/marker-icon.png';
 import shadowUrl from 'leaflet/dist/images/marker-shadow.png';
-import { installDemoFetch } from './demo/demoMode';
+import { installDemoFetch, isDemoMode } from './demo/demoMode';
+import { startPresence } from './lib/presence';
 import './index.css';
 
 // Fix Leaflet's default marker icons when bundled by Vite.
@@ -25,6 +26,7 @@ const queryClient = new QueryClient({
 // Demo mode must be decided (and window.fetch swapped) before App's modules
 // load: map/basemaps.ts reads isDemoMode() at import time.
 void installDemoFetch().finally(async () => {
+  if (!isDemoMode()) startPresence();
   const { default: App } = await import('./App');
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
