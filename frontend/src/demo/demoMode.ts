@@ -44,7 +44,8 @@ export function demoAssetPath(path: string): string {
   return base.endsWith('/') ? `${base}${normalizedPath}` : `${base}/${normalizedPath}`;
 }
 
-const HEALTH_TIMEOUT_MS = 5000;
+// Covers the Worker waking the Nevia backend from sleep (~2 s).
+const HEALTH_TIMEOUT_MS = 20_000;
 
 function demoRequested(): boolean {
   if (import.meta.env.VITE_FORCE_DEMO === '1') return true;
