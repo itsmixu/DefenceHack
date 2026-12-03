@@ -10,6 +10,9 @@ const IDLE_MS = 10 * 60 * 1000;
 const ACTIVITY_WRITE_EVERY_MS = 4 * 60 * 1000;
 const WAKE_TIMEOUT_MS = 25_000;
 const PROXY_ATTEMPTS_AFTER_WAKE = 6;
+// In production a sleeping computer surfaces as Cloudflare's origin-unreachable
+// responses (525 seen in practice) rather than a thrown fetch error.
+const ORIGIN_DOWN_STATUSES = new Set([520, 521, 522, 523, 524, 525, 526, 527, 530]);
 
 let cachedToken = null;
 let cachedTokenExpiresAt = 0;
@@ -84,14 +87,16 @@ async function recordActivity(env) {
   await env.ACTIVITY.put('last_activity', String(Date.now()));
 }
 
-function proxy(request, body, env) {
+async function proxy(request, body, env) {
   const url = new URL(request.url);
-  return fetch(new URL(url.pathname + url.search, env.API_ORIGIN), {
+  const res = await fetch(new URL(url.pathname + url.search, env.API_ORIGIN), {
     method: request.method,
     headers: request.headers,
     body,
     redirect: 'manual',
   });
+  if (ORIGIN_DOWN_STATUSES.has(res.status)) throw new Error(`origin unreachable: HTTP ${res.status}`);
+  return res;
 }
 
 async function handleApi(request, env, ctx) {
@@ -102,7 +107,7 @@ async function handleApi(request, env, ctx) {
   try {
     return await proxy(request, body, env);
   } catch {
-    // A sleeping computer refuses connections at once; wake it and retry.
+    // Most likely asleep: wake it and retry.
   }
   try {
     await wake(env);
