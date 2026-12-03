@@ -1,13 +1,19 @@
 // Serves the frontend from static assets and proxies /api/* to the live
-// backend on a Nevia computer, waking it on demand. A cron trigger puts the
-// computer to sleep once /api has been idle for IDLE_MS, so it's only billed
-// while someone uses the site. If the backend can't be reached even after a
+// backend on a Nevia computer, waking it on demand. Open, visible pages send
+// heartbeats to the Presence Durable Object, which puts the computer to sleep
+// shortly after the last page leaves or goes quiet, so it's only billed while
+// someone has the site open. If the backend can't be reached even after a
 // wake, /api/* returns 503 and the frontend falls back to its demo snapshots.
 
+import { DurableObject } from 'cloudflare:workers';
+
 const NEVIA_API = 'https://api.nevia.cloud/v1';
-const IDLE_MS = 10 * 60 * 1000;
-// KV's free tier allows 1,000 writes a day; one write per isolate per window.
-const ACTIVITY_WRITE_EVERY_MS = 4 * 60 * 1000;
+// Must exceed the frontend's heartbeat interval (frontend/src/lib/presence.ts).
+const SESSION_TIMEOUT_MS = 90_000;
+// Lets a reload or quick tab switch come back before the computer sleeps.
+const LEAVE_GRACE_MS = 30_000;
+// An in-flight /api request counts as a session until it completes (or times out).
+const API_SESSION_PREFIX = 'api-';
 const WAKE_TIMEOUT_MS = 25_000;
 const PROXY_ATTEMPTS_AFTER_WAKE = 6;
 // In production a sleeping computer surfaces as Cloudflare's origin-unreachable
@@ -16,7 +22,6 @@ const ORIGIN_DOWN_STATUSES = new Set([520, 521, 522, 523, 524, 525, 526, 527, 53
 
 let cachedToken = null;
 let cachedTokenExpiresAt = 0;
-let lastActivityWrite = 0;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const b64url = (bytes) =>
@@ -81,10 +86,77 @@ async function wake(env) {
   }
 }
 
-async function recordActivity(env) {
-  if (Date.now() - lastActivityWrite < ACTIVITY_WRITE_EVERY_MS) return;
-  lastActivityWrite = Date.now();
-  await env.ACTIVITY.put('last_activity', String(Date.now()));
+function presence(env) {
+  return env.PRESENCE.get(env.PRESENCE.idFromName('l1nx'));
+}
+
+/**
+ * Who has the site open: session id → last heartbeat (ms). One instance for
+ * the whole site. Its alarm puts the computer to sleep once nobody is left.
+ */
+export class Presence extends DurableObject {
+  async sessions() {
+    return (await this.ctx.storage.get('sessions')) ?? {};
+  }
+
+  async save(sessions, { justLeft = false } = {}) {
+    await this.ctx.storage.put('sessions', sessions);
+    const lastSeen = Object.values(sessions);
+    const at = lastSeen.length
+      ? Math.min(...lastSeen) + SESSION_TIMEOUT_MS
+      : Date.now() + (justLeft ? LEAVE_GRACE_MS : 0);
+    await this.ctx.storage.setAlarm(at);
+  }
+
+  async touch(session) {
+    const sessions = await this.sessions();
+    sessions[session] = Date.now();
+    await this.save(sessions);
+  }
+
+  async leave(session) {
+    const sessions = await this.sessions();
+    delete sessions[session];
+    await this.save(sessions, { justLeft: true });
+  }
+
+  async anyonePresent() {
+    const cutoff = Date.now() - SESSION_TIMEOUT_MS;
+    return Object.values(await this.sessions()).some((t) => t > cutoff);
+  }
+
+  async alarm() {
+    const cutoff = Date.now() - SESSION_TIMEOUT_MS;
+    const sessions = Object.fromEntries(Object.entries(await this.sessions()).filter(([, t]) => t > cutoff));
+    if (Object.keys(sessions).length > 0) {
+      await this.save(sessions);
+      return;
+    }
+    await this.ctx.storage.put('sessions', {});
+    await sleepComputer(this.env);
+  }
+}
+
+async function sleepComputer(env) {
+  const computer = await computerState(env);
+  if (computer.state === 'ready' && !computer.pending) {
+    await neviaApi(env, 'POST', `/computers/${env.NEVIA_COMPUTER}/sleep`);
+  }
+}
+
+async function handlePresence(request, env, action) {
+  let session = '';
+  try {
+    session = String(JSON.parse(await request.text()).session ?? '');
+  } catch {
+    /* sendBeacon bodies arrive as text; anything unparsable is ignored */
+  }
+  if (!/^[\w-]{8,64}$/.test(session) || session.startsWith(API_SESSION_PREFIX)) {
+    return Response.json({ detail: 'bad session id' }, { status: 400 });
+  }
+  if (action === 'heartbeat') await presence(env).touch(session);
+  else await presence(env).leave(session);
+  return new Response(null, { status: 204 });
 }
 
 async function proxy(request, body, env) {
@@ -100,7 +172,16 @@ async function proxy(request, body, env) {
 }
 
 async function handleApi(request, env, ctx) {
-  ctx.waitUntil(recordActivity(env).catch(() => {}));
+  const requestSession = API_SESSION_PREFIX + crypto.randomUUID();
+  await presence(env).touch(requestSession).catch(() => {});
+  try {
+    return await proxyOrWake(request, env);
+  } finally {
+    ctx.waitUntil(presence(env).leave(requestSession).catch(() => {}));
+  }
+}
+
+async function proxyOrWake(request, env) {
   // Read once: a retry after waking needs the body again.
   const body = ['GET', 'HEAD'].includes(request.method) ? undefined : await request.arrayBuffer();
 
@@ -126,22 +207,20 @@ async function handleApi(request, env, ctx) {
   return Response.json({ detail: `live backend unreachable after wake: ${lastError}` }, { status: 503 });
 }
 
-async function sleepIfIdle(env) {
-  const last = Number((await env.ACTIVITY.get('last_activity')) ?? 0);
-  if (Date.now() - last < IDLE_MS) return;
-  const computer = await computerState(env);
-  if (computer.state === 'ready' && !computer.pending) {
-    await neviaApi(env, 'POST', `/computers/${env.NEVIA_COMPUTER}/sleep`);
-  }
-}
-
 export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
     if (!pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    const presenceMatch = request.method === 'POST' && pathname.match(/^\/api\/_presence\/(heartbeat|leave)$/);
+    if (presenceMatch) return handlePresence(request, env, presenceMatch[1]);
     return handleApi(request, env, ctx);
   },
+  // Backstop for a computer woken outside the site (e.g. `nevia awake`) or a missed alarm.
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(sleepIfIdle(env));
+    ctx.waitUntil(
+      (async () => {
+        if (!(await presence(env).anyonePresent())) await sleepComputer(env);
+      })(),
+    );
   },
 };

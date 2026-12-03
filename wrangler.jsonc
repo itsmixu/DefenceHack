@@ -1,6 +1,7 @@
 // Free Worker: static frontend assets, plus /api/* proxied to the live backend
-// on a Nevia computer, which the Worker wakes on demand and a cron puts back to
-// sleep when idle (see worker/index.js). The frontend shows bundled demo
+// on a Nevia computer, which the Worker wakes on demand and the Presence
+// Durable Object puts back to sleep once no page has the site open (see
+// worker/index.js). The cron is a backstop. The frontend shows bundled demo
 // snapshots whenever that backend can't be reached.
 //
 // Secret NEVIA_KEY_FILE (wrangler secret put): a Nevia private-key file scoped
@@ -20,7 +21,8 @@
     "API_ORIGIN": "https://01d7hqycj4frc2ch59gvj0m3h8p.live.nevia.cloud",
     "NEVIA_COMPUTER": "01d7hqycj4frc2ch59gvj0m3h8p"
   },
-  "kv_namespaces": [{ "binding": "ACTIVITY", "id": "a837d9c7995d424a89272a3960ccb2a8" }],
+  "durable_objects": { "bindings": [{ "name": "PRESENCE", "class_name": "Presence" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Presence"] }],
   "triggers": { "crons": ["*/5 * * * *"] },
   "routes": [{ "pattern": "l1nx.mikohur.me", "custom_domain": true }]
 }

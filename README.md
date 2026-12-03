@@ -68,8 +68,13 @@ sleeps whenever nobody uses the site:
 
 - An `/api` request that finds the computer asleep makes the Worker wake it
   through the Nevia API (~2–4 s, the server resumes where it was) and retry.
-- A cron trigger every 5 minutes puts it to sleep once `/api` has been idle for
-  10 minutes. The last activity time lives in the `ACTIVITY` KV namespace.
+- Each open, visible tab sends a heartbeat to `/api/_presence/heartbeat` every
+  30 s (`frontend/src/lib/presence.ts`) and a beacon to `/api/_presence/leave`
+  when it closes or is hidden. The `Presence` Durable Object puts the computer
+  to sleep 30 s after the last tab leaves, or 90 s after the last heartbeat if
+  the beacon never arrived. In-flight `/api` requests also keep it awake.
+- A cron every 5 minutes is a backstop: it sleeps the computer whenever no
+  session is present (e.g. after a manual `nevia awake`).
 - The Worker signs in with a Nevia private key (`l1nx-worker`) that can only
   reach the `l1nx` project. It is the `NEVIA_KEY_FILE` Worker secret, with
   `private_key` converted to PKCS#8. The key expires after 90 days; then run

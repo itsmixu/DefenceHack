@@ -461,7 +461,8 @@ npm run dev                            # http://localhost:5173
 `l1nx.mikohur.me` is a free Cloudflare Worker (`wrangler.jsonc`,
 `worker/index.js`): it serves `frontend/dist` and proxies `/api/*` to the real
 backend running on a Nevia computer. The Worker wakes that computer on demand
-and a 5-minute cron puts it to sleep after 10 idle minutes. The deploy build (`npm run build:demo`)
+and puts it to sleep about 30 s after the last open tab leaves (tabs heartbeat via
+`frontend/src/lib/presence.ts` to the `Presence` Durable Object in the Worker). The deploy build (`npm run build:demo`)
 sets `VITE_DEMO_FALLBACK=1`: if `/api/health` doesn't answer, the frontend
 switches to demo mode. `frontend/src/demo/` then intercepts `/api/...`: layers
 and analyses come from snapshots in `frontend/public/demo/areas/<id>/`
