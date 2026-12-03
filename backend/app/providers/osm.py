@@ -28,6 +28,8 @@ from .base import Provider
 
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 CACHE_TTL_SECONDS = 24 * 60 * 60  # 1 day — OSM data changes slowly
+# The full category query regularly takes ~50 s on the public instance.
+OVERPASS_TIMEOUT_S = 90
 
 CATEGORIES: tuple[tuple[str, str], ...] = (
     # Medical
@@ -64,7 +66,7 @@ def _build_query(bbox: BBox, t: datetime | None = None) -> str:
     # Overpass supports historical queries via [date:"..."] — returns OSM state
     # as it existed at that moment. Minimum date: 2007-10-08 (OSM history start).
     date_filter = f'[date:"{t.strftime("%Y-%m-%dT%H:%M:%SZ")}"]' if t else ""
-    return f"[out:json][timeout:30]{date_filter};({body});out center tags;"
+    return f"[out:json][timeout:{OVERPASS_TIMEOUT_S}]{date_filter};({body});out center tags;"
 
 
 def _category_for(tags: dict[str, str]) -> str | None:
@@ -181,7 +183,7 @@ class OSMProvider(Provider):
             resp = await client.post(
                 OVERPASS_URL,
                 data={"data": query},
-                timeout=30.0,
+                timeout=OVERPASS_TIMEOUT_S + 15,
             )
             resp.raise_for_status()
             payload = resp.json()

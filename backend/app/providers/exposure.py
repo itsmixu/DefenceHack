@@ -53,6 +53,7 @@ from ..bbox import BBox
 from ..geo import reproject_bbox, reproject_geometry
 from ..http_client import get_client
 from ..schemas import FeatureCollection, LayerMeta, empty_collection
+from . import osm
 from .base import Provider
 
 MML_WFS = "https://avoin-paikkatieto.maanmittauslaitos.fi/maastotiedot/wfs/v3"
@@ -144,7 +145,7 @@ async def _fetch_osm_landuse(
     """Fetch OSM landuse and building polygons for exposure scoring."""
     bbox_str = f"{bbox.min_lat},{bbox.min_lon},{bbox.max_lat},{bbox.max_lon}"
     query = (
-        f"[out:json][timeout:25];"
+        f"[out:json][timeout:{osm.OVERPASS_TIMEOUT_S}];"
         f"("
         f'way["landuse"]({bbox_str});'
         f'way["natural"~"wood|scrub|wetland|grassland|beach|sand|cliff"]({bbox_str});'
@@ -156,7 +157,7 @@ async def _fetch_osm_landuse(
     try:
         resp = await client.post(
             OVERPASS_URL, data={"data": query},
-            headers={"User-Agent": "DefenceHack-IPB/0.1"}, timeout=30.0,
+            headers={"User-Agent": "DefenceHack-IPB/0.1"}, timeout=osm.OVERPASS_TIMEOUT_S + 15,
         )
         resp.raise_for_status()
         payload = resp.json()
