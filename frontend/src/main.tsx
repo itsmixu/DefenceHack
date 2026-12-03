@@ -5,7 +5,6 @@ import L from 'leaflet';
 import iconRetinaUrl from 'leaflet/dist/images/marker-icon-2x.png';
 import iconUrl from 'leaflet/dist/images/marker-icon.png';
 import shadowUrl from 'leaflet/dist/images/marker-shadow.png';
-import App from './App';
 import { installDemoFetch } from './demo/demoMode';
 import './index.css';
 
@@ -23,8 +22,10 @@ const queryClient = new QueryClient({
   },
 });
 
-// Demo mode must swap window.fetch before the first query fires.
-void installDemoFetch().finally(() => {
+// Demo mode must be decided (and window.fetch swapped) before App's modules
+// load: map/basemaps.ts reads isDemoMode() at import time.
+void installDemoFetch().finally(async () => {
+  const { default: App } = await import('./App');
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>

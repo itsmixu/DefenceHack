@@ -1,8 +1,10 @@
 /**
  * Demo mode — frontend-only, no backend required.
  *
- * Active when the build sets VITE_FORCE_DEMO=1 (the Cloudflare deploy) or the
- * URL carries `?demo`. Every same-origin `/api/...` fetch is answered from
+ * Active when the build sets VITE_FORCE_DEMO=1 or the URL carries `?demo`. With
+ * VITE_DEMO_FALLBACK=1 (the Cloudflare deploy) it also turns on when
+ * `/api/health` doesn't answer, e.g. the live backend is asleep or gone.
+ * Every same-origin `/api/...` fetch is then answered from
  * static snapshots in `public/demo/` (captured by
  * `scripts/capture-demo-snapshot.py`) for a few preset areas; requests for a
  * bbox outside every area get an honest `unavailable` response.
@@ -31,7 +33,9 @@ export interface DemoManifest {
   areas: DemoArea[];
 }
 
-let cachedActive: boolean | null = null;
+export type DemoReason = 'forced' | 'backend-offline';
+
+let reason: DemoReason | null = null;
 let manifest: DemoManifest | null = null;
 
 export function demoAssetPath(path: string): string {
@@ -40,26 +44,54 @@ export function demoAssetPath(path: string): string {
   return base.endsWith('/') ? `${base}${normalizedPath}` : `${base}/${normalizedPath}`;
 }
 
-export function isDemoMode(): boolean {
-  if (cachedActive !== null) return cachedActive;
-  const forced = import.meta.env.VITE_FORCE_DEMO === '1';
+const HEALTH_TIMEOUT_MS = 5000;
+
+function demoRequested(): boolean {
+  if (import.meta.env.VITE_FORCE_DEMO === '1') return true;
   try {
-    cachedActive = forced || new URLSearchParams(window.location.search).has('demo');
+    return new URLSearchParams(window.location.search).has('demo');
   } catch {
-    cachedActive = forced;
+    return false;
   }
-  return cachedActive;
+}
+
+async function backendReachable(originalFetch: typeof fetch): Promise<boolean> {
+  try {
+    const r = await originalFetch('/api/health', { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Only meaningful after installDemoFetch() has resolved. */
+export function isDemoMode(): boolean {
+  return reason !== null;
+}
+
+export function getDemoReason(): DemoReason | null {
+  return reason;
 }
 
 export function getDemoManifest(): DemoManifest | null {
   return manifest;
 }
 
-/** Replace window.fetch so /api/... URLs are answered locally. Must run before React renders. */
+/**
+ * Decide whether demo mode is on and, if so, replace window.fetch so /api/...
+ * URLs are answered locally. Must resolve before any module that calls
+ * isDemoMode() at import time (map/basemaps.ts) is loaded.
+ */
 export async function installDemoFetch(): Promise<void> {
-  if (!isDemoMode() || typeof window === 'undefined') return;
-
+  if (typeof window === 'undefined') return;
   const originalFetch = window.fetch.bind(window);
+
+  if (demoRequested()) reason = 'forced';
+  else if (import.meta.env.VITE_DEMO_FALLBACK === '1' && !(await backendReachable(originalFetch))) {
+    reason = 'backend-offline';
+  }
+  if (!reason) return;
+
   try {
     const r = await originalFetch(demoAssetPath('demo/manifest.json'));
     if (r.ok) manifest = (await r.json()) as DemoManifest;

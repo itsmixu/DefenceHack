@@ -1,4 +1,4 @@
-import { getDemoManifest, isDemoMode } from './demoMode';
+import { getDemoManifest, getDemoReason, isDemoMode } from './demoMode';
 
 export default function DemoBanner() {
   if (!isDemoMode()) return null;
@@ -11,7 +11,8 @@ export default function DemoBanner() {
         className="rounded-sm border px-3 py-1 font-mono text-[10px] uppercase tracking-[0.18em] shadow-[0_4px_14px_rgba(0,0,0,0.6)]"
         style={{ background: '#fbbf24', borderColor: '#92400e', color: '#1c1917' }}
       >
-        DEMO · offline snapshot{captured ? ` · ${captured}` : ''} · data only for preset zones
+        {getDemoReason() === 'backend-offline' ? 'LIVE BACKEND OFFLINE · ' : ''}DEMO · offline snapshot
+        {captured ? ` · ${captured}` : ''} · data only for preset zones
       </div>
     </div>
   );
