@@ -32,21 +32,44 @@ See [`RUNNING.md`](./RUNNING.md) for the API-key list and common issues.
 
 ## Deployment
 
-[l1nx.mikohur.me](https://l1nx.mikohur.me) runs a **static demo build** on
-Cloudflare (assets-only Worker, free plan). No backend is deployed. The
-frontend answers `/api/...` from snapshots captured from the real backend for
-three preset zones (Joensuu, Nauvo, Kilpisjärvi). Plans, operations and files
-are saved to the browser's localStorage.
+[l1nx.mikohur.me](https://l1nx.mikohur.me) is a Cloudflare Worker (free plan)
+that serves the built frontend and proxies `/api/*` to the live backend on a
+[Nevia](https://nevia.cloud) computer (`API_ORIGIN` in `wrangler.jsonc`).
 
+If the backend doesn't answer `/api/health` (asleep, out of credits, deleted),
+the frontend switches to **demo mode**: `/api/...` is answered from snapshots
+bundled with the site for three preset zones (Joensuu, Nauvo, Kilpisjärvi),
+and plans, operations and files go to the browser's localStorage. A banner
+says so.
+
+**Frontend (Cloudflare)**
 - Push to `main` → Cloudflare Workers Builds (Git integration on the `l1nx`
   Worker) runs `cd frontend && npm ci && npm run build:demo`, then
   `npx wrangler deploy`. No GitHub secrets needed.
-- Manual deploy: `cd frontend && npm run build:demo && cd .. && npx wrangler deploy`.
-- Refresh the snapshots, with the backend and its API keys running:
-  `BACKEND=http://localhost:8000 ./scripts/capture-demo-snapshot.py`.
-- Try the demo locally with `npm run dev` and open `/?demo`.
+- `build:demo` sets `VITE_DEMO_FALLBACK=1`. `VITE_FORCE_DEMO=1` or `/?demo`
+  forces demo mode regardless of the backend.
 
-The full stack still runs locally (see above) or from the `Dockerfile`.
+**Backend (Nevia computer `l1nx`)**
+
+The repo is cloned to `~/l1nx`; the backend's venv is `backend/.venv` and the
+frontend build is copied to `backend/frontend_dist`. The API keys are Nevia
+workspace secrets (`MML_API_KEY`, `OPENCELLID_API_KEY`, `N2YO_API_KEY`).
+(Re)start it with:
+
+```bash
+nevia exec l1nx -- sh -c 'cd l1nx && git pull -q && pkill -f "uvicorn app.main:app"; true'
+nevia exec l1nx -e secrets.MML_API_KEY -e secrets.OPENCELLID_API_KEY -e secrets.N2YO_API_KEY -- \
+  sh -c 'cd l1nx/backend && DATA_ROOT=$HOME/l1nx-data ENABLE_COLLAB=false nohup .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 > ~/uvicorn.log 2>&1 &'
+```
+
+Nevia bills a computer for every second it's awake. `nevia suspend l1nx`
+pauses it (the site falls back to the demo) and `nevia awake l1nx` resumes it
+with the server still running.
+
+**Snapshots**: refresh them against any running backend with
+`BACKEND=<url> ./scripts/capture-demo-snapshot.py`.
+
+The full stack also runs locally (see above) or from the `Dockerfile`.
 
 ## Data sources
 
@@ -100,4 +123,4 @@ Military planning is slow by design — analysts currently spend two to four wee
 | Frontend | TypeScript, React 18, Vite, Leaflet / react-leaflet, Zustand, TanStack Query |
 | Data | MML WFS, FMI WFS/API, Statistics Finland WFS, Digiroad WFS, OpenCelliD, N2YO, OSM Overpass, Celestrak TLE |
 | Collab | Server-Sent Events (SSE) with in-process session registry |
-| Hosting | Cloudflare Workers static assets — demo build with captured snapshots |
+| Hosting | Cloudflare Worker (frontend + `/api` proxy) → Nevia computer (FastAPI backend); demo snapshots as fallback |
