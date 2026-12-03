@@ -1,6 +1,11 @@
 // Free Worker: static frontend assets, plus /api/* proxied to the live backend
-// on Nevia (API_ORIGIN). The frontend shows bundled demo snapshots whenever
-// that backend doesn't answer.
+// on a Nevia computer, which the Worker wakes on demand and a cron puts back to
+// sleep when idle (see worker/index.js). The frontend shows bundled demo
+// snapshots whenever that backend can't be reached.
+//
+// Secret NEVIA_KEY_FILE (wrangler secret put): a Nevia private-key file scoped
+// to the l1nx project, with private_key converted to PKCS#8. Keys expire after
+// 90 days; rotate with `nevia access keys rotate l1nx-worker`.
 {
   "name": "l1nx",
   "compatibility_date": "2026-12-01",
@@ -12,7 +17,10 @@
     "run_worker_first": ["/api/*"]
   },
   "vars": {
-    "API_ORIGIN": "https://01d7hqycj4frc2ch59gvj0m3h8p.live.nevia.cloud"
+    "API_ORIGIN": "https://01d7hqycj4frc2ch59gvj0m3h8p.live.nevia.cloud",
+    "NEVIA_COMPUTER": "01d7hqycj4frc2ch59gvj0m3h8p"
   },
+  "kv_namespaces": [{ "binding": "ACTIVITY", "id": "a837d9c7995d424a89272a3960ccb2a8" }],
+  "triggers": { "crons": ["*/5 * * * *"] },
   "routes": [{ "pattern": "l1nx.mikohur.me", "custom_domain": true }]
 }
