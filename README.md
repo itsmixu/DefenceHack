@@ -34,7 +34,8 @@ See [`RUNNING.md`](./RUNNING.md) for the API-key list and common issues.
 
 [l1nx.mikohur.me](https://l1nx.mikohur.me) is a Cloudflare Worker (free plan)
 that serves the built frontend and proxies `/api/*` to the live backend on a
-[Nevia](https://nevia.cloud) computer (`API_ORIGIN` in `wrangler.jsonc`).
+[Nevia](https://nevia.cloud) computer (`API_ORIGIN` in `wrangler.jsonc`), waking it
+on demand.
 
 If the backend doesn't answer `/api/health` (asleep, out of credits, deleted),
 the frontend switches to **demo mode**: `/api/...` is answered from snapshots
@@ -62,9 +63,19 @@ nevia exec l1nx -e secrets.MML_API_KEY -e secrets.OPENCELLID_API_KEY -e secrets.
   sh -c 'cd l1nx/backend && DATA_ROOT=$HOME/l1nx-data ENABLE_COLLAB=false nohup .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 > ~/uvicorn.log 2>&1 &'
 ```
 
-Nevia bills a computer for every second it's awake. `nevia suspend l1nx`
-pauses it (the site falls back to the demo) and `nevia awake l1nx` resumes it
-with the server still running.
+**Wake on demand.** Nevia bills a computer for every second it's awake, so it
+sleeps whenever nobody uses the site:
+
+- An `/api` request that finds the computer asleep makes the Worker wake it
+  through the Nevia API (~2–4 s, the server resumes where it was) and retry.
+- A cron trigger every 5 minutes puts it to sleep once `/api` has been idle for
+  10 minutes. The last activity time lives in the `ACTIVITY` KV namespace.
+- The Worker signs in with a Nevia private key (`l1nx-worker`) that can only
+  reach the `l1nx` project. It is the `NEVIA_KEY_FILE` Worker secret, with
+  `private_key` converted to PKCS#8. The key expires after 90 days; then run
+  `nevia access keys rotate l1nx-worker`, convert the new key file and
+  `wrangler secret put NEVIA_KEY_FILE` again. Until then, the site falls back
+  to the demo snapshots.
 
 **Snapshots**: refresh them against any running backend with
 `BACKEND=<url> ./scripts/capture-demo-snapshot.py`.
