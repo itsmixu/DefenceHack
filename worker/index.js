@@ -16,9 +16,11 @@ const LEAVE_GRACE_MS = 30_000;
 const API_SESSION_PREFIX = 'api-';
 const WAKE_TIMEOUT_MS = 25_000;
 const PROXY_ATTEMPTS_AFTER_WAKE = 6;
-// In production a sleeping computer surfaces as Cloudflare's origin-unreachable
-// responses (525 seen in practice) rather than a thrown fetch error.
-const ORIGIN_DOWN_STATUSES = new Set([520, 521, 522, 523, 524, 525, 526, 527, 530]);
+// A sleeping computer or a dead backend surfaces as an HTML 5xx from Cloudflare
+// or Nevia's edge (502, 503 and 525 seen), never a thrown fetch error. The
+// backend's own errors are JSON, so those pass through.
+const isOriginDown = (res) =>
+  res.status >= 500 && !(res.headers.get('content-type') ?? '').includes('json');
 
 let cachedToken = null;
 let cachedTokenExpiresAt = 0;
@@ -78,7 +80,10 @@ async function computerState(env) {
 
 async function wake(env) {
   const deadline = Date.now() + WAKE_TIMEOUT_MS;
-  let { computer } = await neviaApi(env, 'POST', `/computers/${env.NEVIA_COMPUTER}/wake`);
+  let computer = await computerState(env);
+  if (computer.state === 'sleeping') {
+    ({ computer } = await neviaApi(env, 'POST', `/computers/${env.NEVIA_COMPUTER}/wake`));
+  }
   while (!(computer.state === 'ready' && !computer.pending)) {
     if (Date.now() > deadline) throw new Error(`wake timed out (state ${computer.state})`);
     await sleep(500);
@@ -167,7 +172,7 @@ async function proxy(request, body, env) {
     body,
     redirect: 'manual',
   });
-  if (ORIGIN_DOWN_STATUSES.has(res.status)) throw new Error(`origin unreachable: HTTP ${res.status}`);
+  if (isOriginDown(res)) throw new Error(`origin unreachable: HTTP ${res.status}`);
   return res;
 }
 

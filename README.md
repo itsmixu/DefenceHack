@@ -60,8 +60,11 @@ workspace secrets (`MML_API_KEY`, `OPENCELLID_API_KEY`, `N2YO_API_KEY`).
 ```bash
 nevia exec l1nx -- sh -c 'cd l1nx && git pull -q && pkill -f "uvicorn app.main:app"; true'
 nevia exec l1nx -e secrets.MML_API_KEY -e secrets.OPENCELLID_API_KEY -e secrets.N2YO_API_KEY -- \
-  sh -c 'cd l1nx/backend && DATA_ROOT=$HOME/l1nx-data ENABLE_COLLAB=false nohup .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 > ~/uvicorn.log 2>&1 &'
+  sh -c 'cd l1nx/backend && DATA_ROOT=$HOME/l1nx-data ENABLE_COLLAB=false nohup sh -c "while true; do .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080; echo \"uvicorn exited \$? at \$(date -u)\"; sleep 2; done" >> ~/uvicorn.log 2>&1 < /dev/null &'
 ```
+
+The loop restarts uvicorn if it dies (the 2 GB computer has OOM-killed it on
+continent-sized bboxes). To stop it: `pkill -f "while true"; pkill -f uvicorn`.
 
 **Wake on demand.** Nevia bills a computer for every second it's awake, so it
 sleeps whenever nobody uses the site:
