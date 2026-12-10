@@ -456,20 +456,17 @@ npm install
 npm run dev                            # http://localhost:5173
 ```
 
-### Hosting (Cloudflare + Nevia)
+### Hosting (Cloudflare, demo only)
 
 `l1nx.mikohur.me` is a free Cloudflare Worker (`wrangler.jsonc`,
-`worker/index.js`): it serves `frontend/dist` and proxies `/api/*` to the real
-backend running on a Nevia computer. The Worker wakes that computer on demand
-and puts it to sleep about 30 s after the last open tab leaves (tabs heartbeat via
-`frontend/src/lib/presence.ts` to the `Presence` Durable Object in the Worker). The deploy build (`npm run build:demo`)
-sets `VITE_DEMO_FALLBACK=1`: if `/api/health` doesn't answer, the frontend
-switches to demo mode. `frontend/src/demo/` then intercepts `/api/...`: layers
+`worker/index.js`) that only serves `frontend/dist`; there is no live backend.
+The deploy build (`npm run build:demo`) sets `VITE_FORCE_DEMO=1`, so
+`frontend/src/demo/` then intercepts `/api/...`: layers
 and analyses come from snapshots in `frontend/public/demo/areas/<id>/`
 (captured by `scripts/capture-demo-snapshot.py`), and plans, operations and
 `fs` go to localStorage. Demo data only exists for the preset areas in the
 manifest. When you add a layer or endpoint, add it to the capture script and
-the demo interceptor as well. Restarting the backend on Nevia is in README.md.
+the demo interceptor as well.
 
 ---
 
