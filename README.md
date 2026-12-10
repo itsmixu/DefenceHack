@@ -32,58 +32,18 @@ See [`RUNNING.md`](./RUNNING.md) for the API-key list and common issues.
 
 ## Deployment
 
-[l1nx.mikohur.me](https://l1nx.mikohur.me) is a Cloudflare Worker (free plan)
-that serves the built frontend and proxies `/api/*` to the live backend on a
-[Nevia](https://nevia.cloud) computer (`API_ORIGIN` in `wrangler.jsonc`), waking it
-on demand.
+[l1nx.mikohur.me](https://l1nx.mikohur.me) is a static **demo**: a Cloudflare
+Worker (free plan) that serves the built frontend and nothing else. There is no
+live backend. The frontend runs in demo mode and answers `/api/...` from
+snapshots bundled with the site for three preset zones (Joensuu, Nauvo,
+Kilpisjärvi); plans, operations and files go to the browser's localStorage. A
+banner says so.
 
-If the backend doesn't answer `/api/health` (asleep, out of credits, deleted),
-the frontend switches to **demo mode**: `/api/...` is answered from snapshots
-bundled with the site for three preset zones (Joensuu, Nauvo, Kilpisjärvi),
-and plans, operations and files go to the browser's localStorage. A banner
-says so.
-
-**Frontend (Cloudflare)**
 - Push to `main` → Cloudflare Workers Builds (Git integration on the `l1nx`
   Worker) runs `cd frontend && npm ci && npm run build:demo`, then
   `npx wrangler deploy`. No GitHub secrets needed.
-- `build:demo` sets `VITE_DEMO_FALLBACK=1`. `VITE_FORCE_DEMO=1` or `/?demo`
-  forces demo mode regardless of the backend.
-
-**Backend (Nevia computer `l1nx`)**
-
-The repo is cloned to `~/l1nx`; the backend's venv is `backend/.venv` and the
-frontend build is copied to `backend/frontend_dist`. The API keys are Nevia
-workspace secrets (`MML_API_KEY`, `OPENCELLID_API_KEY`, `N2YO_API_KEY`).
-(Re)start it with:
-
-```bash
-nevia exec l1nx -- sh -c 'cd l1nx && git pull -q && pkill -f "uvicorn app.main:app"; true'
-nevia exec l1nx -e secrets.MML_API_KEY -e secrets.OPENCELLID_API_KEY -e secrets.N2YO_API_KEY -- \
-  sh -c 'cd l1nx/backend && DATA_ROOT=$HOME/l1nx-data ENABLE_COLLAB=false nohup sh -c "while true; do .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080; echo \"uvicorn exited \$? at \$(date -u)\"; sleep 2; done" >> ~/uvicorn.log 2>&1 < /dev/null &'
-```
-
-The loop restarts uvicorn if it dies (the 2 GB computer has OOM-killed it on
-continent-sized bboxes). To stop it: `pkill -f "while true"; pkill -f uvicorn`.
-
-**Wake on demand.** Nevia bills a computer for every second it's awake, so it
-sleeps whenever nobody uses the site:
-
-- An `/api` request that finds the computer asleep makes the Worker wake it
-  through the Nevia API (~2–4 s, the server resumes where it was) and retry.
-- Each open, visible tab sends a heartbeat to `/api/_presence/heartbeat` every
-  30 s (`frontend/src/lib/presence.ts`) and a beacon to `/api/_presence/leave`
-  when it closes or is hidden. The `Presence` Durable Object puts the computer
-  to sleep 30 s after the last tab leaves, or 90 s after the last heartbeat if
-  the beacon never arrived. In-flight `/api` requests also keep it awake.
-- A cron every 5 minutes is a backstop: it sleeps the computer whenever no
-  session is present (e.g. after a manual `nevia awake`).
-- The Worker signs in with a Nevia private key (`l1nx-worker`) that can only
-  reach the `l1nx` project. It is the `NEVIA_KEY_FILE` Worker secret, with
-  `private_key` converted to PKCS#8. The key expires after 90 days; then run
-  `nevia access keys rotate l1nx-worker`, convert the new key file and
-  `wrangler secret put NEVIA_KEY_FILE` again. Until then, the site falls back
-  to the demo snapshots.
+- `build:demo` sets `VITE_FORCE_DEMO=1`. Locally, `/?demo` forces demo mode
+  too; `VITE_DEMO_FALLBACK=1` instead uses it only when `/api/health` fails.
 
 **Snapshots**: refresh them against any running backend with
 `BACKEND=<url> ./scripts/capture-demo-snapshot.py`.
@@ -142,4 +102,4 @@ Military planning is slow by design — analysts currently spend two to four wee
 | Frontend | TypeScript, React 18, Vite, Leaflet / react-leaflet, Zustand, TanStack Query |
 | Data | MML WFS, FMI WFS/API, Statistics Finland WFS, Digiroad WFS, OpenCelliD, N2YO, OSM Overpass, Celestrak TLE |
 | Collab | Server-Sent Events (SSE) with in-process session registry |
-| Hosting | Cloudflare Worker (frontend + `/api` proxy) → Nevia computer (FastAPI backend); demo snapshots as fallback |
+| Hosting | Cloudflare Worker serving the frontend with bundled demo snapshots (no live backend) |

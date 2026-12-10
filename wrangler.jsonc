@@ -1,12 +1,5 @@
-// Free Worker: static frontend assets, plus /api/* proxied to the live backend
-// on a Nevia computer, which the Worker wakes on demand and the Presence
-// Durable Object puts back to sleep once no page has the site open (see
-// worker/index.js). The cron is a backstop. The frontend shows bundled demo
-// snapshots whenever that backend can't be reached.
-//
-// Secret NEVIA_KEY_FILE (wrangler secret put): a Nevia private-key file scoped
-// to the l1nx project, with private_key converted to PKCS#8. Keys expire after
-// 90 days; rotate with `nevia access keys rotate l1nx-worker`.
+// Free static Worker: the frontend in demo mode, answering /api/* from the
+// snapshots bundled under frontend/public/demo/. There is no live backend.
 {
   "name": "l1nx",
   "compatibility_date": "2026-12-01",
@@ -14,15 +7,12 @@
   "assets": {
     "directory": "./frontend/dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "not_found_handling": "single-page-application"
   },
-  "vars": {
-    "API_ORIGIN": "https://01d7hqycj4frc2ch59gvj0m3h8p.live.nevia.cloud",
-    "NEVIA_COMPUTER": "01d7hqycj4frc2ch59gvj0m3h8p"
-  },
-  "durable_objects": { "bindings": [{ "name": "PRESENCE", "class_name": "Presence" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Presence"] }],
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // The Presence Durable Object from the Nevia days; v2 deletes its class and data.
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Presence"] },
+    { "tag": "v2", "deleted_classes": ["Presence"] }
+  ],
   "routes": [{ "pattern": "l1nx.mikohur.me", "custom_domain": true }]
 }
